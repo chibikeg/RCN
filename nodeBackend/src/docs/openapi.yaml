@@ -1,0 +1,757 @@
+openapi: 3.0.3
+info:
+  title: Church Web Application API
+  description: |
+    Node.js/Express REST API for the Church Web Application.
+
+    ## Authentication
+    Most endpoints require a Bearer JWT token in the `Authorization` header:
+    ```
+    Authorization: Bearer <access_token>
+    ```
+
+    ## Roles (ascending privilege)
+    `MEMBER` → `WORKER` → `DEPARTMENT_HEAD` → `PASTOR` → `ADMIN` → `SUPER_ADMIN`
+
+    ## Response Format
+    All responses follow a consistent structure:
+    ```json
+    { "success": true, "message": "...", "data": {} }
+    ```
+    Paginated responses include a `pagination` object.
+
+    ## Internal Endpoints
+    Endpoints under `/internal/v1/` are reserved for the Python/Django service
+    and require the `X-Internal-Api-Key` header.
+  version: 1.0.0
+  contact:
+    name: Church Backend Team
+
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Development server
+
+tags:
+  - name: Auth
+    description: Authentication and session management
+  - name: Profiles
+    description: User profile management
+  - name: Members
+    description: Church membership records
+  - name: Departments
+    description: Church departments and assignments
+  - name: Events
+    description: Church events
+  - name: Announcements
+    description: Church announcements
+  - name: Attendance
+    description: Attendance tracking
+  - name: First Timers
+    description: First-timer registration and follow-up
+  - name: Rosters
+    description: Service rosters and worker assignments
+  - name: Sermons
+    description: Sermon metadata and transcription
+  - name: Donations
+    description: Donations and payment processing
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data:
+          type: object
+
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        code:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    Pagination:
+      type: object
+      properties:
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        totalPages:
+          type: integer
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [SUPER_ADMIN, ADMIN, PASTOR, DEPARTMENT_HEAD, WORKER, MEMBER]
+        isActive:
+          type: boolean
+        isEmailVerified:
+          type: boolean
+
+    Profile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        phone:
+          type: string
+        gender:
+          type: string
+        avatarUrl:
+          type: string
+
+    Member:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        memberNumber:
+          type: string
+          example: RCN0001
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE, VISITOR, TRANSFERRED]
+        joinedDate:
+          type: string
+          format: date-time
+        profile:
+          $ref: '#/components/schemas/Profile'
+
+    Department:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        isActive:
+          type: boolean
+
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        startDate:
+          type: string
+          format: date-time
+        location:
+          type: string
+        status:
+          type: string
+          enum: [DRAFT, PUBLISHED, CANCELLED, ARCHIVED]
+
+    Sermon:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        preacher:
+          type: string
+        sermonDate:
+          type: string
+          format: date
+        series:
+          type: string
+        audioUrl:
+          type: string
+        status:
+          type: string
+          enum: [DRAFT, PUBLISHED, ARCHIVED]
+        transcriptionStatus:
+          type: string
+          enum: [PENDING, PROCESSING, COMPLETED, FAILED]
+
+    Donation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        amount:
+          type: number
+        currency:
+          type: string
+        purpose:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, COMPLETED, FAILED, REFUNDED]
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      tags: [Auth]
+      responses:
+        '200':
+          description: Server is running
+
+  /auth/register:
+    post:
+      summary: Register a new user
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, firstName, lastName]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                firstName:
+                  type: string
+                lastName:
+                  type: string
+                phone:
+                  type: string
+      responses:
+        '201':
+          description: Registration successful
+        '409':
+          description: Email already exists
+
+  /auth/login:
+    post:
+      summary: Log in and receive tokens
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful — returns accessToken and refreshToken
+        '401':
+          description: Invalid credentials
+
+  /auth/refresh:
+    post:
+      summary: Refresh access token
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        '200':
+          description: New tokens issued
+
+  /auth/logout:
+    post:
+      summary: Log out (invalidates refresh token)
+      tags: [Auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logged out
+
+  /auth/me:
+    get:
+      summary: Get authenticated user details
+      tags: [Auth]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current user
+
+  /auth/forgot-password:
+    post:
+      summary: Request a password reset link
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+      responses:
+        '200':
+          description: Reset email sent (if account exists)
+
+  /auth/reset-password:
+    post:
+      summary: Reset password using token
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Password reset successful
+
+  /profiles/me:
+    get:
+      summary: Get my profile
+      tags: [Profiles]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: My profile
+    patch:
+      summary: Update my profile
+      tags: [Profiles]
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Profile'
+      responses:
+        '200':
+          description: Profile updated
+
+  /members:
+    get:
+      summary: List members (worker+)
+      tags: [Members]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: page
+          schema:
+            type: integer
+        - in: query
+          name: limit
+          schema:
+            type: integer
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [ACTIVE, INACTIVE, VISITOR, TRANSFERRED]
+        - in: query
+          name: search
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated member list
+    post:
+      summary: Create a member record (admin+)
+      tags: [Members]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Member created
+
+  /members/{id}:
+    get:
+      summary: Get a member by ID
+      tags: [Members]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Member record
+    patch:
+      summary: Update a member (admin+)
+      tags: [Members]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Member updated
+
+  /departments:
+    get:
+      summary: List departments
+      tags: [Departments]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated departments
+    post:
+      summary: Create a department (admin+)
+      tags: [Departments]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Department created
+
+  /departments/{id}/members:
+    post:
+      summary: Assign a member to a department
+      tags: [Departments]
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Member assigned
+
+  /events:
+    get:
+      summary: List published events (public)
+      tags: [Events]
+      responses:
+        '200':
+          description: Paginated events
+    post:
+      summary: Create an event (admin+)
+      tags: [Events]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Event created
+
+  /events/{id}:
+    get:
+      summary: Get event details
+      tags: [Events]
+      responses:
+        '200':
+          description: Event details
+    patch:
+      summary: Update an event (admin+)
+      tags: [Events]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Event updated
+    delete:
+      summary: Archive or delete an event (admin+)
+      tags: [Events]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Event archived
+        '204':
+          description: Event deleted
+
+  /announcements:
+    get:
+      summary: List published announcements (public)
+      tags: [Announcements]
+      responses:
+        '200':
+          description: Paginated announcements
+    post:
+      summary: Create an announcement (admin+)
+      tags: [Announcements]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Announcement created
+
+  /announcements/{id}:
+    patch:
+      summary: Update an announcement (admin+)
+      tags: [Announcements]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Announcement updated
+
+  /attendance:
+    post:
+      summary: Record attendance (worker+)
+      tags: [Attendance]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Attendance recorded
+    get:
+      summary: List attendance records (worker+)
+      tags: [Attendance]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated records
+
+  /attendance/summary:
+    get:
+      summary: Get attendance summary (pastor+)
+      tags: [Attendance]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Attendance summary
+
+  /first-timers:
+    post:
+      summary: Register a first-time visitor (worker+)
+      tags: [First Timers]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: First-timer registered
+    get:
+      summary: List first-timers (worker+)
+      tags: [First Timers]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated first-timer records
+
+  /first-timers/{id}:
+    patch:
+      summary: Update follow-up status (worker+)
+      tags: [First Timers]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Record updated
+
+  /rosters:
+    get:
+      summary: List service rosters (worker+)
+      tags: [Rosters]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated rosters
+    post:
+      summary: Create a service roster (department_head+)
+      tags: [Rosters]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Roster created
+
+  /rosters/{id}:
+    patch:
+      summary: Update roster and assignments (department_head+)
+      tags: [Rosters]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Roster updated
+
+  /sermons:
+    get:
+      summary: List published sermons (public)
+      tags: [Sermons]
+      responses:
+        '200':
+          description: Paginated sermons
+    post:
+      summary: Create sermon metadata (pastor+)
+      tags: [Sermons]
+      security:
+        - bearerAuth: []
+      responses:
+        '201':
+          description: Sermon created
+
+  /sermons/{id}:
+    get:
+      summary: Get sermon details
+      tags: [Sermons]
+      responses:
+        '200':
+          description: Sermon details
+    patch:
+      summary: Update sermon metadata (pastor+)
+      tags: [Sermons]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sermon updated
+
+  /sermons/{id}/transcription-jobs:
+    post:
+      summary: Request sermon transcription via Python service (admin+)
+      tags: [Sermons]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Transcription job submitted
+        '502':
+          description: Python transcription service unavailable
+
+  /sermons/{id}/transcript:
+    get:
+      summary: Retrieve available transcript (authenticated)
+      tags: [Sermons]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Transcript data or pending status
+
+  /donations/checkout:
+    post:
+      summary: Initiate a Stripe Checkout session
+      tags: [Donations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, purpose, successUrl, cancelUrl]
+              properties:
+                amount:
+                  type: number
+                currency:
+                  type: string
+                  default: NGN
+                purpose:
+                  type: string
+                donorName:
+                  type: string
+                donorEmail:
+                  type: string
+                successUrl:
+                  type: string
+                cancelUrl:
+                  type: string
+      responses:
+        '201':
+          description: Checkout session created with URL
+
+  /donations:
+    get:
+      summary: List donations (pastor+)
+      tags: [Donations]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Paginated donations
+
+  /donations/{id}:
+    get:
+      summary: Get a specific donation record (pastor+)
+      tags: [Donations]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Donation record
+
+  /payments/webhook:
+    post:
+      summary: Stripe payment webhook receiver
+      tags: [Donations]
+      description: |
+        Receives Stripe webhook events. The `Stripe-Signature` header must be present.
+        This endpoint is rate-limited and processes events idempotently.
+      responses:
+        '200':
+          description: Event received
